@@ -119,7 +119,7 @@
 </head>
 <body>
 <div class="scene">
-  <video id="fire" src="fire.mp4" poster="poster.jpg" autoplay muted loop playsinline webkit-playsinline preload="auto"></video>
+  <video id="fire" poster="poster.jpg" muted loop playsinline webkit-playsinline preload="auto"></video>
 </div>
 
 <div class="room">
@@ -145,7 +145,9 @@
   try { nightMode = localStorage.getItem('kamin-night') !== 'off'; } catch (e) {}
 
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  var ready = false;
   function play() {
+    if (!ready) return;
     try {
       var p = video.play();
       if (p && p.catch) p.catch(function () {});
@@ -175,8 +177,51 @@
     hintTimer = setTimeout(function () { hint.className = 'hint'; }, 2500);
   }
 
+  // Load the whole clip into memory first, so playback never stalls on the network
+  // and the loop replays from memory.
+  var VIDEO_URL = 'fire.mp4?v=2';
+  function useDirect() {
+    video.src = VIDEO_URL;
+    ready = true;
+    play();
+  }
+  function loadVideo() {
+    var xhr;
+    try {
+      xhr = new XMLHttpRequest();
+      xhr.open('GET', VIDEO_URL, true);
+      xhr.responseType = 'blob';
+    } catch (e) { useDirect(); return; }
+    xhr.onprogress = function (ev) {
+      if (ev.lengthComputable) {
+        hint.textContent = 'Разжигаем камин… ' + Math.round(ev.loaded / ev.total * 100) + '%';
+        hint.className = 'hint show';
+      }
+    };
+    xhr.onload = function () {
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response) {
+        try {
+          video.src = URL.createObjectURL(xhr.response);
+          ready = true;
+          hint.className = 'hint';
+          play();
+          setTimeout(function () { if (video.paused) showHint('Коснитесь экрана, чтобы зажечь камин'); }, 1500);
+        } catch (e) { useDirect(); }
+      } else {
+        useDirect();
+      }
+    };
+    xhr.onerror = function () { setTimeout(loadVideo, 5000); };
+    xhr.send();
+  }
+  // if a blob somehow fails to decode, fall back to streaming the file
+  video.addEventListener('error', function () {
+    if (video.src && video.src.indexOf('blob:') === 0) useDirect();
+  });
+
   document.addEventListener('click', function (e) {
     if (e.target.closest && e.target.closest('a')) return;
+    if (!ready) return;
     if (video.paused) { play(); return; }
     nightMode = !nightMode;
     try { localStorage.setItem('kamin-night', nightMode ? 'on' : 'off'); } catch (err) {}
@@ -197,9 +242,8 @@
 
   tick();
   setTimeout(function () { tick(); setInterval(tick, 1000); }, 1000 - (Date.now() % 1000));
-  play();
   wake();
-  setTimeout(function () { if (video.paused) showHint('Коснитесь экрана, чтобы зажечь камин'); }, 1500);
+  loadVideo();
 })();
 </script>
 </body>
