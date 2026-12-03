@@ -331,6 +331,7 @@
     img.src = p.src;
   }
   function applyMode(d) {
+    if (!scene || !photos) return; // first tick runs before this block is set up
     var want = wantedMode(d);
     if (want === 'photo') {
       if (mode !== 'photo') {
