@@ -91,6 +91,18 @@
     color: rgba(251, 238, 226, 0.45);
   }
   .credit a { color: inherit; }
+  .ph {
+    position: absolute;
+    top: 0; right: 0; bottom: 0; left: 0;
+    background-color: var(--night);
+    background-size: cover;
+    background-position: center;
+    opacity: 0;
+    transition: opacity 2.5s ease;
+  }
+  .ph.on { opacity: 1; }
+  .scene.photo-mode { background-image: none; }
+  .scene.photo-mode video { visibility: hidden; }
   .dim {
     position: fixed;
     top: 0; right: 0; bottom: 0; left: 0;
@@ -118,8 +130,10 @@
 </style>
 </head>
 <body>
-<div class="scene">
+<div class="scene" id="scene">
   <video id="fire" poster="poster.jpg" muted loop playsinline webkit-playsinline preload="auto"></video>
+  <div class="ph" id="phA"></div>
+  <div class="ph" id="phB"></div>
 </div>
 
 <div class="room">
@@ -129,7 +143,7 @@
   </div>
 </div>
 
-<div class="credit">Видео: <a href="https://commons.wikimedia.org/wiki/File:Fantastic-fireplace-fire-chimney-hearth-_background_-_texture_-_motion_graphics_-_free_video_library.webm" target="_blank" rel="noopener">free video library</a>, CC BY 3.0</div>
+<div class="credit" id="credit">Видео: <a href="https://commons.wikimedia.org/wiki/File:Fantastic-fireplace-fire-chimney-hearth-_background_-_texture_-_motion_graphics_-_free_video_library.webm" target="_blank" rel="noopener">free video library</a>, CC BY 3.0</div>
 <div class="dim" id="dim"></div>
 <div class="hint" id="hint"></div>
 
@@ -146,8 +160,9 @@
 
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
   var ready = false;
+  var mode = null; // 'fire' or 'photo'
   function play() {
-    if (!ready) return;
+    if (!ready || mode === 'photo') return;
     try {
       var p = video.play();
       if (p && p.catch) p.catch(function () {});
@@ -165,6 +180,7 @@
     }
     var h = d.getHours();
     dim.style.opacity = (nightMode && (h >= 23 || h < 7)) ? '0.55' : '0';
+    applyMode(d);
     if (video.paused && document.visibilityState === 'visible') play();
   }
 
@@ -242,8 +258,101 @@
 
   tick();
   setTimeout(function () { tick(); setInterval(tick, 1000); }, 1000 - (Date.now() % 1000));
+  // ---------- landscapes ----------
+  // Every 3 hours: the first hour is the fireplace, the next two hours are photos, a new one every 5 minutes.
+  var CYCLE_MIN = 180, FIRE_MIN = 60, PHOTO_EVERY_MS = 5 * 60 * 1000;
+  var scene = document.getElementById('scene');
+  var phA = document.getElementById('phA');
+  var phB = document.getElementById('phB');
+  var creditEl = document.getElementById('credit');
+  var fireCredit = creditEl.innerHTML;
+  var photos = [], order = [];
+  var curPhoto = -1, frontIsA = false;
+
+  function shuffled(n, seed) {
+    var a = [], i;
+    for (i = 0; i < n; i++) a.push(i);
+    for (i = n - 1; i > 0; i--) {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      var j = seed % (i + 1);
+      var t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+  function loadPhotos() {
+    try {
+      var x = new XMLHttpRequest();
+      x.open('GET', 'photos.json?v=1', true);
+      x.onload = function () {
+        try {
+          var list = JSON.parse(x.responseText);
+          if (list && list.length) { photos = list; order = shuffled(list.length, 20261203); tick(); }
+        } catch (e) {}
+      };
+      x.onerror = function () { setTimeout(loadPhotos, 60000); };
+      x.send();
+    } catch (e) {}
+  }
+  function wantedMode(d) {
+    if (!photos.length) return 'fire';
+    if (location.hash === '#photos') return 'photo';
+    if (location.hash === '#fire') return 'fire';
+    var m = d.getHours() * 60 + d.getMinutes();
+    return (m % CYCLE_MIN) < FIRE_MIN ? 'fire' : 'photo';
+  }
+  function setPhotoCredit(p) {
+    creditEl.textContent = 'Фото: ';
+    var a = document.createElement('a');
+    a.href = p.page; a.target = '_blank'; a.rel = 'noopener';
+    a.textContent = p.author || 'Wikimedia Commons';
+    creditEl.appendChild(a);
+    if (p.license) creditEl.appendChild(document.createTextNode(', ' + p.license));
+  }
+  function showPhoto(i) {
+    if (i === curPhoto) return;
+    curPhoto = i;
+    var p = photos[order[i]];
+    var img = new Image();
+    img.onload = function () {
+      if (mode !== 'photo' || curPhoto !== i) return;
+      var incoming = frontIsA ? phB : phA;
+      var outgoing = frontIsA ? phA : phB;
+      incoming.style.backgroundImage = 'url("' + p.src + '")';
+      incoming.className = 'ph on';
+      outgoing.className = 'ph';
+      frontIsA = !frontIsA;
+      setPhotoCredit(p);
+      // free the old picture once it has faded out, then warm up the next one
+      setTimeout(function () { if (outgoing.className === 'ph') outgoing.style.backgroundImage = ''; }, 3000);
+      var next = new Image();
+      next.src = photos[order[(i + 1) % order.length]].src;
+    };
+    img.onerror = function () { curPhoto = -1; };
+    img.src = p.src;
+  }
+  function applyMode(d) {
+    var want = wantedMode(d);
+    if (want === 'photo') {
+      if (mode !== 'photo') {
+        mode = 'photo';
+        scene.className = 'scene photo-mode';
+        try { video.pause(); } catch (e) {}
+      }
+      showPhoto(Math.floor(d.getTime() / PHOTO_EVERY_MS) % order.length);
+    } else if (mode !== 'fire') {
+      mode = 'fire';
+      phA.className = 'ph'; phB.className = 'ph';
+      phA.style.backgroundImage = ''; phB.style.backgroundImage = '';
+      curPhoto = -1;
+      scene.className = 'scene';
+      creditEl.innerHTML = fireCredit;
+      play();
+    }
+  }
+
   wake();
   loadVideo();
+  loadPhotos();
 })();
 </script>
 </body>
