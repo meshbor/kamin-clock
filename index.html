@@ -221,7 +221,7 @@
           ready = true;
           hint.className = 'hint';
           play();
-          setTimeout(function () { if (video.paused) showHint('Коснитесь экрана, чтобы зажечь камин'); }, 1500);
+          setTimeout(function () { if (video.paused && mode !== 'photo') showHint('Коснитесь экрана, чтобы зажечь камин'); }, 1500);
         } catch (e) { useDirect(); }
       } else {
         useDirect();
@@ -238,7 +238,7 @@
   document.addEventListener('click', function (e) {
     if (e.target.closest && e.target.closest('a')) return;
     if (!ready) return;
-    if (video.paused) { play(); return; }
+    if (video.paused && mode !== 'photo') { play(); return; }
     nightMode = !nightMode;
     try { localStorage.setItem('kamin-night', nightMode ? 'on' : 'off'); } catch (err) {}
     tick();
