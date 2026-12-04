@@ -127,6 +127,55 @@
     pointer-events: none;
   }
   .hint.show { opacity: 0.9; }
+  .mine-btn {
+    position: fixed;
+    left: max(12px, env(safe-area-inset-left, 0px));
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    z-index: 3;
+    width: 34px; height: 34px;
+    border-radius: 50%;
+    border: 1px solid rgba(251, 238, 226, 0.25);
+    background: rgba(10, 6, 4, 0.25);
+    color: rgba(251, 238, 226, 0.45);
+    font: 300 22px/1 var(--display);
+    padding: 0;
+  }
+  .mine-panel {
+    position: fixed;
+    left: 50%; top: 50%;
+    -webkit-transform: translate(-50%, -50%);
+    transform: translate(-50%, -50%);
+    z-index: 7;
+    width: 340px;
+    max-width: calc(100% - 32px);
+    box-sizing: border-box;
+    padding: 22px;
+    border-radius: 18px;
+    background: rgba(20, 13, 10, 0.92);
+    border: 1px solid rgba(251, 238, 226, 0.15);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+    display: none;
+  }
+  .mine-panel.open { display: block; }
+  .mine-title { font-size: 22px; font-weight: 300; margin-bottom: 6px; }
+  .mine-note { font-size: 14px; line-height: 1.4; color: var(--muted); margin-bottom: 16px; }
+  .mine-act {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 10px;
+    padding: 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(251, 238, 226, 0.2);
+    background: rgba(251, 238, 226, 0.08);
+    color: var(--warm-text);
+    font: 400 16px var(--display);
+    text-align: center;
+    position: relative;
+    overflow: hidden;
+  }
+  .mine-act.main { background: #c8692c; border-color: #c8692c; color: #fff; }
+  .mine-act input { position: absolute; left: 0; top: 0; width: 100%; height: 100%; opacity: 0; }
 </style>
 </head>
 <body>
@@ -146,6 +195,14 @@
 <div class="credit" id="credit">Видео: <a href="https://commons.wikimedia.org/wiki/File:Fantastic-fireplace-fire-chimney-hearth-_background_-_texture_-_motion_graphics_-_free_video_library.webm" target="_blank" rel="noopener">free video library</a>, CC BY 3.0</div>
 <div class="dim" id="dim"></div>
 <div class="hint" id="hint"></div>
+<button class="mine mine-btn" id="mineBtn" aria-label="Свои фото">+</button>
+<div class="mine mine-panel" id="minePanel">
+  <div class="mine-title">Свои фото</div>
+  <div class="mine-note" id="mineNote"></div>
+  <label class="mine-act main">Добавить фото<input type="file" id="mineInput" accept="image/*" multiple></label>
+  <button class="mine-act" id="mineClear">Удалить все свои</button>
+  <button class="mine-act" id="mineClose">Готово</button>
+</div>
 
 <script>
 (function () {
@@ -236,7 +293,7 @@
   });
 
   document.addEventListener('click', function (e) {
-    if (e.target.closest && e.target.closest('a')) return;
+    if (e.target.closest && e.target.closest('a, .mine')) return;
     if (!ready) return;
     if (video.paused && mode !== 'photo') { play(); return; }
     nightMode = !nightMode;
@@ -266,8 +323,20 @@
   var phB = document.getElementById('phB');
   var creditEl = document.getElementById('credit');
   var fireCredit = creditEl.innerHTML;
-  var photos = [], order = [];
+  var photos = [], mine = [], order = [];
   var curPhoto = -1, frontIsA = false;
+
+  // Landscapes in a fixed shuffle; when there are own photos, one goes after every two landscapes.
+  function buildOrder() {
+    var c = shuffled(photos.length, 20261203), m = shuffled(mine.length, 777), i, k = 0;
+    order = [];
+    for (i = 0; i < c.length; i++) {
+      order.push(photos[c[i]]);
+      if (mine.length && i % 2 === 1) { order.push(mine[m[k % m.length]]); k++; }
+    }
+    if (!photos.length) for (i = 0; i < m.length; i++) order.push(mine[m[i]]);
+    curPhoto = -1;
+  }
 
   function shuffled(n, seed) {
     var a = [], i;
@@ -286,7 +355,7 @@
       x.onload = function () {
         try {
           var list = JSON.parse(x.responseText);
-          if (list && list.length) { photos = list; order = shuffled(list.length, 20261203); tick(); }
+          if (list && list.length) { photos = list; buildOrder(); tick(); }
         } catch (e) {}
       };
       x.onerror = function () { setTimeout(loadPhotos, 60000); };
@@ -294,13 +363,14 @@
     } catch (e) {}
   }
   function wantedMode(d) {
-    if (!photos.length) return 'fire';
+    if (!order.length) return 'fire';
     if (location.hash === '#photos') return 'photo';
     if (location.hash === '#fire') return 'fire';
     var m = d.getHours() * 60 + d.getMinutes();
     return (m % CYCLE_MIN) < FIRE_MIN ? 'fire' : 'photo';
   }
   function setPhotoCredit(p) {
+    if (p.local) { creditEl.textContent = ''; return; }
     creditEl.textContent = 'Фото: ';
     var a = document.createElement('a');
     a.href = p.page; a.target = '_blank'; a.rel = 'noopener';
@@ -311,7 +381,7 @@
   function showPhoto(i) {
     if (i === curPhoto) return;
     curPhoto = i;
-    var p = photos[order[i]];
+    var p = order[i];
     var img = new Image();
     img.onload = function () {
       if (mode !== 'photo' || curPhoto !== i) return;
@@ -325,13 +395,13 @@
       // free the old picture once it has faded out, then warm up the next one
       setTimeout(function () { if (outgoing.className === 'ph') outgoing.style.backgroundImage = ''; }, 3000);
       var next = new Image();
-      next.src = photos[order[(i + 1) % order.length]].src;
+      next.src = order[(i + 1) % order.length].src;
     };
     img.onerror = function () { curPhoto = -1; };
     img.src = p.src;
   }
   function applyMode(d) {
-    if (!scene || !photos) return; // first tick runs before this block is set up
+    if (!scene || !order) return; // first tick runs before this block is set up
     var want = wantedMode(d);
     if (want === 'photo') {
       if (mode !== 'photo') {
@@ -351,9 +421,125 @@
     }
   }
 
+  // ---------- own photos: kept only on this device (IndexedDB), never uploaded ----------
+  var mineBtn = document.getElementById('mineBtn');
+  var minePanel = document.getElementById('minePanel');
+  var mineNote = document.getElementById('mineNote');
+  var mineInput = document.getElementById('mineInput');
+  var dbConn = null;
+
+  function openDb(cb) {
+    if (dbConn) { cb(dbConn); return; }
+    try {
+      var r = indexedDB.open('kamin', 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore('mine', { keyPath: 'id', autoIncrement: true }); };
+      r.onsuccess = function () { dbConn = r.result; cb(dbConn); };
+      r.onerror = function () { cb(null); };
+    } catch (e) { cb(null); }
+  }
+  function loadMine(done) {
+    openDb(function (db) {
+      if (!db) { if (done) done(); return; }
+      var req = db.transaction('mine', 'readonly').objectStore('mine').getAll();
+      req.onsuccess = function () {
+        for (var i = 0; i < mine.length; i++) { try { URL.revokeObjectURL(mine[i].src); } catch (e) {} }
+        mine = [];
+        var rows = req.result || [];
+        for (var j = 0; j < rows.length; j++) {
+          if (rows[j].blob) mine.push({ src: URL.createObjectURL(rows[j].blob), local: true });
+        }
+        buildOrder();
+        tick();
+        if (done) done();
+      };
+      req.onerror = function () { if (done) done(); };
+    });
+  }
+
+  // Shrink to at most 2048 px. A picture whose shape differs from the screen (e.g. portrait on a
+  // landscape iPad) is placed whole over a blurred, darkened copy of itself instead of being cropped.
+  function prepare(file, cb) {
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      var w = img.naturalWidth, h = img.naturalHeight, MAX = 2048;
+      var ta = Math.max(window.innerWidth, 1) / Math.max(window.innerHeight, 1), pa = w / h;
+      var cv = document.createElement('canvas'), ctx, cw, ch, s;
+      if (Math.abs(pa - ta) / ta < 0.15) {
+        s = Math.min(1, MAX / Math.max(w, h));
+        cw = Math.round(w * s); ch = Math.round(h * s);
+        cv.width = cw; cv.height = ch;
+        ctx = cv.getContext('2d');
+        ctx.drawImage(img, 0, 0, cw, ch);
+      } else {
+        if (ta >= 1) { cw = MAX; ch = Math.round(MAX / ta); } else { ch = MAX; cw = Math.round(MAX * ta); }
+        cv.width = cw; cv.height = ch;
+        ctx = cv.getContext('2d');
+        var t = document.createElement('canvas');
+        t.width = 24; t.height = Math.max(1, Math.round(24 / pa));
+        t.getContext('2d').drawImage(img, 0, 0, t.width, t.height);
+        ctx.imageSmoothingEnabled = true;
+        s = Math.max(cw / t.width, ch / t.height);
+        ctx.drawImage(t, (cw - t.width * s) / 2, (ch - t.height * s) / 2, t.width * s, t.height * s);
+        ctx.fillStyle = 'rgba(0,0,0,0.35)';
+        ctx.fillRect(0, 0, cw, ch);
+        s = Math.min(cw / w, ch / h);
+        ctx.drawImage(img, (cw - w * s) / 2, (ch - h * s) / 2, w * s, h * s);
+      }
+      URL.revokeObjectURL(url);
+      try { cv.toBlob(function (b) { cb(b || null); }, 'image/jpeg', 0.85); } catch (e) { cb(null); }
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); cb(null); };
+    img.src = url;
+  }
+
+  function updateNote() {
+    mineNote.textContent = (mine.length ? 'Сейчас добавлено: ' + mine.length + '. ' : 'Пока не добавлено ни одного. ') +
+      'Фото хранятся только на этом iPad, никуда не отправляются и показываются вперемешку с пейзажами.';
+  }
+  mineBtn.addEventListener('click', function () { updateNote(); minePanel.className = 'mine mine-panel open'; });
+  document.getElementById('mineClose').addEventListener('click', function () { minePanel.className = 'mine mine-panel'; });
+  document.getElementById('mineClear').addEventListener('click', function () {
+    if (!mine.length || !confirm('Удалить все свои фото с этого iPad?')) return;
+    openDb(function (db) {
+      if (!db) return;
+      var tx = db.transaction('mine', 'readwrite');
+      tx.objectStore('mine').clear();
+      tx.oncomplete = function () { loadMine(updateNote); };
+    });
+  });
+  mineInput.addEventListener('change', function () {
+    var files = [], i;
+    for (i = 0; i < mineInput.files.length; i++) files.push(mineInput.files[i]);
+    mineInput.value = '';
+    if (!files.length) return;
+    openDb(function (db) {
+      if (!db) { mineNote.textContent = 'Не получилось открыть хранилище браузера. Если это приватный режим, откройте страницу в обычном.'; return; }
+      var added = 0, n = 0;
+      (function next() {
+        if (n >= files.length) {
+          loadMine(function () {
+            updateNote();
+            showHint(added ? 'Добавлено фото: ' + added : 'Не удалось добавить фото');
+          });
+          return;
+        }
+        mineNote.textContent = 'Обрабатываю ' + (n + 1) + ' из ' + files.length + '…';
+        prepare(files[n++], function (blob) {
+          if (!blob) { next(); return; }
+          var tx = db.transaction('mine', 'readwrite');
+          tx.objectStore('mine').add({ blob: blob, added: Date.now() });
+          tx.oncomplete = function () { added++; next(); };
+          tx.onerror = function () { next(); };
+        });
+      })();
+    });
+  });
+
   wake();
   loadVideo();
   loadPhotos();
+  loadMine();
 })();
 </script>
 </body>
